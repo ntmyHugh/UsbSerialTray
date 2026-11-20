@@ -8,8 +8,9 @@ namespace UsbSerialTray.Services;
 /// USB link does not re-enumerate after a reboot.
 ///
 /// Presence is checked by polling (configurable interval) and awoken early by a
-/// WMI PnP event, so a disconnect is noticed within roughly a second while the
-/// poll remains the fallback.
+/// WMI PnP event. The parent-hub chain is cached while the serial is present,
+/// because that is the only time it can be discovered — recovery needs it
+/// exactly when the serial has disappeared.
 /// </summary>
 public sealed class HubRecoveryService
 {
@@ -19,8 +20,13 @@ public sealed class HubRecoveryService
     private CancellationTokenSource? _cts;
     private Task? _loop;
     private ManagementEventWatcher? _watcher;
+    private List<string> _lastChain;
 
-    public HubRecoveryService(Func<AppConfig> config) => _config = config;
+    public HubRecoveryService(Func<AppConfig> config)
+    {
+        _config = config;
+        _lastChain = config().LastHubChain.ToList();
+    }
 
     public event Action<bool>? SerialPresenceChanged;
     public event Action<string>? StatusChanged;
@@ -91,7 +97,22 @@ public sealed class HubRecoveryService
         while (!ct.IsCancellationRequested)
         {
             var config = _config();
+
+            // Leaving cooldown must re-arm the retry budget, otherwise a single
+            // outage would permanently disable recovery.
+            if (cooldownUntil != DateTime.MinValue && DateTime.UtcNow >= cooldownUntil)
+            {
+                cooldownUntil = DateTime.MinValue;
+                attempts = 0;
+                Log.Write("冷却结束，重新允许自动恢复");
+            }
+
             var present = await _pnp.IsSerialPresentAsync();
+
+            if (present)
+            {
+                await RememberChainAsync(config, ct);
+            }
 
             if (lastKnown != present)
             {
@@ -131,7 +152,7 @@ public sealed class HubRecoveryService
                     {
                         cooldownUntil = DateTime.UtcNow.AddSeconds(config.CooldownSeconds);
                         StatusChanged?.Invoke($"Hub 恢复失败，暂停 {config.CooldownSeconds}s");
-                        Log.Write($"连续 {config.MaxRetries} 次恢复失败，进入冷却");
+                        Log.Write($"连续 {config.MaxRetries} 次恢复失败，进入冷却 {config.CooldownSeconds}s");
                     }
                 }
             }
@@ -145,26 +166,65 @@ public sealed class HubRecoveryService
         }
     }
 
+    /// <summary>Cache the hub chain while the serial is present; it is the recovery target later.</summary>
+    private async Task RememberChainAsync(AppConfig config, CancellationToken ct)
+    {
+        try
+        {
+            var chain = await _pnp.GetParentChainAsync(ct);
+            var hubs = chain
+                .Select(item => item.InstanceId)
+                .Where(id => !id.Contains("VID_1A86&PID_55D2", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (hubs.Count == 0) return;
+            if (hubs.SequenceEqual(_lastChain)) return;
+
+            _lastChain = hubs;
+            config.LastHubChain = hubs;
+            config.Save();
+            Log.Write("已缓存父 Hub 链：" + string.Join(" -> ", hubs));
+        }
+        catch (Exception ex)
+        {
+            Log.Write("缓存父 Hub 链失败：" + ex.Message);
+        }
+    }
+
     private async Task<bool> TryRecoverAsync(int attempt, AppConfig config, CancellationToken ct)
     {
-        var chain = await _pnp.GetParentChainAsync(ct);
         var candidates = new List<string>();
-        foreach (var (instanceId, _) in chain)
+        var source = "";
+
+        // Prefer a live chain (serial present is unlikely here), then the cached
+        // chain from the last time the serial was up, then manual overrides.
+        var live = await _pnp.GetParentChainAsync(ct);
+        foreach (var (instanceId, _) in live)
         {
             if (instanceId.Contains("VID_1A86&PID_55D2", StringComparison.OrdinalIgnoreCase)) continue;
             candidates.Add(instanceId);
         }
-        candidates.AddRange(config.HubOverride.Where(id => !string.IsNullOrWhiteSpace(id)));
+        if (candidates.Count > 0) source = "实时探测";
+        else if (_lastChain.Count > 0) { candidates.AddRange(_lastChain); source = "缓存链"; }
+        else if (config.HubOverride.Count > 0) { candidates.AddRange(config.HubOverride); source = "HubOverride"; }
+
+        candidates.AddRange(config.HubOverride.Where(id => !string.IsNullOrWhiteSpace(id) && !candidates.Contains(id)));
+        candidates = candidates.Distinct().ToList();
 
         if (candidates.Count == 0)
         {
-            Log.Write("找不到父级 Hub（串口设备或其父设备完全不在）");
+            Log.Write("没有可用的父 Hub（串口设备不在，且没有缓存链/HubOverride）");
             return false;
         }
 
+        Log.Write($"恢复使用 {source} 的 Hub 候选：" + string.Join(", ", candidates));
+
         foreach (var instanceId in candidates)
         {
-            if (!await _pnp.IsPresentAsync(instanceId, ct)) continue;
+            if (!await _pnp.IsPresentAsync(instanceId, ct))
+            {
+                Log.Write($"跳过不存在的 Hub：{instanceId}");
+                continue;
+            }
 
             Log.Write($"重置父 Hub：{instanceId}");
             StatusChanged?.Invoke("正在重置父 Hub…");
@@ -186,7 +246,7 @@ public sealed class HubRecoveryService
             return false;
         }
 
-        Log.Write("父级链上没有可用的 Hub（可能整条链路都掉电）");
+        Log.Write("候选 Hub 都不存在（可能整条链路都掉电）");
         return false;
     }
 

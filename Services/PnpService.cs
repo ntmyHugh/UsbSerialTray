@@ -19,9 +19,12 @@ public sealed class PnpService
                 using var results = searcher.Get();
                 return results.Count > 0;
             }
-            catch
+            catch (Exception ex)
             {
-                return false;
+                // Treat "unknown" as present: a transient WMI failure must not
+                // trigger a hub reset.
+                Log.Write("查询串口状态失败（按在线处理）：" + ex.Message);
+                return true;
             }
         });
     }

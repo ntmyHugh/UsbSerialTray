@@ -25,6 +25,9 @@ public sealed class AppConfig
     /// <summary>Optional instance IDs to try when auto-detection cannot find a hub.</summary>
     public List<string> HubOverride { get; set; } = [];
 
+    /// <summary>Last observed parent-hub chain, cached so recovery also works while the serial is absent.</summary>
+    public List<string> LastHubChain { get; set; } = [];
+
     /// <summary>After the serial recovers, re-attach it on the remote host over SSH.</summary>
     public bool AutoAttachRemote { get; set; } = false;
 

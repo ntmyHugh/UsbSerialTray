@@ -1,5 +1,7 @@
 # USB Serial Tray
 
+> 0.3.1：修复串口消失时无法恢复（缓存父 Hub 链）、冷却结束后不再重试、WMI 查询失败被误判为掉线。
+
 Windows 托盘小工具，替代 `Zed-DSH.bat` 中与串口相关的部分：
 
 - 列出 `usbipd-win` 设备并一键 **share / unshare**（bind/unbind）；
