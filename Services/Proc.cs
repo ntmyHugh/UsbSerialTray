@@ -41,7 +41,8 @@ public static class Proc
         string script,
         CancellationToken ct = default)
     {
-        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        var wrapped = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8`n" + script;
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(wrapped));
         return RunAsync("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}", ct);
     }
 }
