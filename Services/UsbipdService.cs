@@ -1,7 +1,7 @@
 using System.IO;
 using System.Text.RegularExpressions;
 
-namespace DshSerialTray.Services;
+namespace UsbSerialTray.Services;
 
 public sealed record UsbDevice(string BusId, string VidPid, string Name, string State)
 {

@@ -1,4 +1,4 @@
-# DSH Serial Tray
+# USB Serial Tray
 
 Windows 托盘小工具，替代 `Zed-DSH.bat` 中与串口相关的部分：
 
@@ -9,7 +9,7 @@ Windows 托盘小工具，替代 `Zed-DSH.bat` 中与串口相关的部分：
 
 ## 运行
 
-需要 **管理员权限**（usbipd bind/unbind 与 PnP 重置都需要）。双击 `DshSerialTray.exe` 会弹 UAC。
+需要 **管理员权限**（usbipd bind/unbind 与 PnP 重置都需要）。双击 `UsbSerialTray.exe` 会弹 UAC。
 
 开发运行：
 
@@ -25,7 +25,7 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 
 ## 配置
 
-`%APPDATA%\DshSerialTray\config.json`
+`%APPDATA%\UsbSerialTray\config.json`
 
 | 字段 | 默认 | 含义 |
 |---|---|---|
@@ -37,7 +37,7 @@ dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=
 | `AutoRecover` | true | 是否自动恢复 |
 | `HubOverride` | [] | 自动探测失败时手工指定的 Hub 实例 ID |
 
-日志：`%APPDATA%\DshSerialTray\app.log`
+日志：`%APPDATA%\UsbSerialTray\app.log`
 
 ## 工作原理
 

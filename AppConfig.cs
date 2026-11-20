@@ -1,7 +1,7 @@
 using System.IO;
 using System.Text.Json;
 
-namespace DshSerialTray;
+namespace UsbSerialTray;
 
 public sealed class AppConfig
 {
@@ -36,14 +36,32 @@ public sealed class AppConfig
     public bool Autostart { get; set; } = false;
 
     public static string Directory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DshSerialTray");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "UsbSerialTray");
 
     public static string FilePath => Path.Combine(Directory, "config.json");
+
+    /// <summary>Copy the pre-rename DshSerialTray config next to the new one on first run.</summary>
+    private static void TryMigrateLegacyConfig()
+    {
+        try
+        {
+            if (File.Exists(FilePath)) return;
+            var legacy = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DshSerialTray", "config.json");
+            if (File.Exists(legacy))
+            {
+                System.IO.Directory.CreateDirectory(Directory);
+                File.Copy(legacy, FilePath);
+            }
+        }
+        catch { /* best effort */ }
+    }
 
     public static AppConfig Load()
     {
         try
         {
+            TryMigrateLegacyConfig();
             if (File.Exists(FilePath))
             {
                 var json = File.ReadAllText(FilePath);

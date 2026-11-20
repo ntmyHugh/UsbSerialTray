@@ -1,7 +1,7 @@
-<Window x:Class="DshSerialTray.MainWindow"
+<Window x:Class="UsbSerialTray.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="DSH Serial Tray" Height="640" Width="860"
+        Title="USB Serial Tray" Height="640" Width="860"
         WindowStartupLocation="CenterScreen">
     <Grid Margin="12">
         <Grid.RowDefinitions>

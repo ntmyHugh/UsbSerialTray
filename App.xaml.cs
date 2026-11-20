@@ -2,7 +2,7 @@ using System.Threading;
 using System.Windows;
 using Forms = System.Windows.Forms;
 
-namespace DshSerialTray;
+namespace UsbSerialTray;
 
 public partial class App : System.Windows.Application
 {
@@ -14,10 +14,10 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
-        _mutex = new Mutex(true, "DshSerialTray.SingleInstance", out var created);
+        _mutex = new Mutex(true, "UsbSerialTray.SingleInstance", out var created);
         if (!created)
         {
-            MessageBox.Show("DSH Serial Tray 已在运行（请查看系统托盘）。", "DSH Serial Tray",
+            MessageBox.Show("USB Serial Tray 已在运行（请查看系统托盘）。", "USB Serial Tray",
                 MessageBoxButton.OK, MessageBoxImage.Information);
             Shutdown();
             return;
@@ -28,8 +28,8 @@ public partial class App : System.Windows.Application
 
         _tray = new Forms.NotifyIcon
         {
-            Icon = System.Drawing.SystemIcons.Application,
-            Text = "DSH Serial Tray",
+            Icon = LoadAppIcon(),
+            Text = "USB Serial Tray",
             Visible = true,
             ContextMenuStrip = BuildMenu(),
         };
@@ -38,6 +38,21 @@ public partial class App : System.Windows.Application
         _window = new MainWindow();
         MainWindow = _window;
         _window.Show();
+    }
+
+    private static System.Drawing.Icon LoadAppIcon()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe))
+            {
+                var icon = System.Drawing.Icon.ExtractAssociatedIcon(exe);
+                if (icon is not null) return icon;
+            }
+        }
+        catch { /* fall through */ }
+        return System.Drawing.SystemIcons.Application;
     }
 
     private Forms.ContextMenuStrip BuildMenu()

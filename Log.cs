@@ -1,6 +1,6 @@
 using System.IO;
 
-namespace DshSerialTray;
+namespace UsbSerialTray;
 
 public static class Log
 {

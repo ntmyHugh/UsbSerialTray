@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 
-namespace DshSerialTray.Services;
+namespace UsbSerialTray.Services;
 
 /// <summary>Small helper around child processes with captured output.</summary>
 public static class Proc

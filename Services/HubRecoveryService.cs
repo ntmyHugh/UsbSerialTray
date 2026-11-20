@@ -1,7 +1,7 @@
 using System.Management;
 using System.Threading;
 
-namespace DshSerialTray.Services;
+namespace UsbSerialTray.Services;
 
 /// <summary>
 /// Watches the CH342 serial and power-cycles a parent USB hub when the board's

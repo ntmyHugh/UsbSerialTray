@@ -1,8 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Windows;
-using DshSerialTray.Services;
+using UsbSerialTray.Services;
 
-namespace DshSerialTray;
+namespace UsbSerialTray;
 
 public partial class MainWindow : Window
 {
@@ -156,7 +156,7 @@ public partial class MainWindow : Window
 
     private async void UnbindAllButton_Click(object sender, RoutedEventArgs e)
     {
-        var result = MessageBox.Show("将取消所有设备的共享，继续？", "DSH Serial Tray",
+        var result = MessageBox.Show("将取消所有设备的共享，继续？", "USB Serial Tray",
             MessageBoxButton.YesNo, MessageBoxImage.Warning);
         if (result != MessageBoxResult.Yes) return;
         try
@@ -189,7 +189,7 @@ public partial class MainWindow : Window
     }
 
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string RunValueName = "DshSerialTray";
+    private const string RunValueName = "UsbSerialTray";
 
     private static void ApplyAutostart(bool enabled)
     {

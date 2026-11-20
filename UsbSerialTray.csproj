@@ -8,13 +8,13 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <AssemblyName>DshSerialTray</AssemblyName>
-    <RootNamespace>DshSerialTray</RootNamespace>
-    <Version>0.2.0</Version>
-    <AssemblyTitle>DSH Serial Tray</AssemblyTitle>
-    <Product>DSH Serial Tray</Product>
+    <AssemblyName>UsbSerialTray</AssemblyName>
+    <RootNamespace>UsbSerialTray</RootNamespace>
+    <Version>0.3.0</Version>
+    <AssemblyTitle>USB Serial Tray</AssemblyTitle>
+    <Product>USB Serial Tray</Product>
     <Description>usbipd device sharing and USB-hub recovery for the DSH serial bridge</Description>
-    <ApplicationIcon />
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>

@@ -1,6 +1,6 @@
 using System.Management;
 
-namespace DshSerialTray.Services;
+namespace UsbSerialTray.Services;
 
 /// <summary>USB/PnP queries and hub recovery through the Windows PnP cmdlets.</summary>
 public sealed class PnpService
