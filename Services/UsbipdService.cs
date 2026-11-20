@@ -51,6 +51,25 @@ public sealed class UsbipdService
         return devices;
     }
 
+    /// <summary>
+    /// True when the given VID:PID currently appears in `usbipd list`.
+    /// Bound devices are detached from the Windows PnP tree (no COM port, no
+    /// Win32_PnPEntity node), so this is the reliable presence check for the
+    /// normal shared/attached state.
+    /// </summary>
+    public async Task<bool?> HasDeviceAsync(string vidPid, CancellationToken ct = default)
+    {
+        try
+        {
+            var devices = await ListAsync(ct);
+            return devices.Any(d => d.VidPid.Equals(vidPid, StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public async Task<string> BindAsync(string busId, CancellationToken ct = default)
     {
         var (code, stdout, stderr) = await Proc.RunAsync(Executable, $"bind --busid {busId}", ct);

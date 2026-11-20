@@ -2,7 +2,7 @@ using System.Management;
 
 namespace UsbSerialTray.Services;
 
-/// <summary>USB/PnP queries and hub recovery through the Windows PnP cmdlets.</summary>
+/// <summary>USB/PnP queries and hub recovery through the Windows PnP cmdlets and pnputil.</summary>
 public sealed class PnpService
 {
     private const string SerialIdPrefix = @"USB\VID_1A86&PID_55D2";
@@ -36,7 +36,6 @@ public sealed class PnpService
     public async Task<List<(string InstanceId, string Name)>> GetParentChainAsync(CancellationToken ct = default)
     {
         var script = $@"
-$ErrorActionPreference = 'SilentlyContinue'
 $child = (Get-PnpDevice -PresentOnly | Where-Object {{ $_.InstanceId -like '{SerialIdPrefix}*' }} | Select-Object -First 1).InstanceId
 if (-not $child) {{ exit 2 }}
 while ($true) {{
@@ -75,22 +74,54 @@ if ($d) {{ 'yes' }} else {{ 'no' }}
         return code == 0 && stdout.Trim().Equals("yes", StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Disable then enable a hub, forcing downstream re-enumeration.</summary>
+    /// <summary>
+    /// Force downstream re-enumeration. Tries pnputil restart first (most
+    /// reliable for hubs), then a disable/enable cycle, then the PnP cmdlets.
+    /// </summary>
     public async Task<(bool Ok, string Message)> ResetAsync(string instanceId, int offSeconds = 2, CancellationToken ct = default)
     {
+        var steps = new List<string>();
+
+        // 1) Restart the device stack.
+        var (code, stdout, stderr) = await Proc.RunAsync("pnputil", $"/restart-device \"{instanceId}\" /force", ct);
+        var detail = Short(stdout, stderr);
+        steps.Add($"restart-device exit={code}" + (detail.Length > 0 ? $" ({detail})" : ""));
+        if (code == 0) return (true, string.Join("; ", steps));
+
+        // 2) Disable, wait, enable via pnputil.
+        var (offCode, offOut, offErr) = await Proc.RunAsync("pnputil", $"/disable-device \"{instanceId}\" /force", ct);
+        var offDetail = Short(offOut, offErr);
+        steps.Add($"disable-device exit={offCode}" + (offDetail.Length > 0 ? $" ({offDetail})" : ""));
+        if (offCode == 0)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, offSeconds)), ct);
+            var (onCode, onOut, onErr) = await Proc.RunAsync("pnputil", $"/enable-device \"{instanceId}\"", ct);
+            var onDetail = Short(onOut, onErr);
+            steps.Add($"enable-device exit={onCode}" + (onDetail.Length > 0 ? $" ({onDetail})" : ""));
+            return (onCode == 0, string.Join("; ", steps));
+        }
+
+        // 3) Fallback to the PnP cmdlets.
         var script = $@"
 $ErrorActionPreference = 'Stop'
 try {{
   Disable-PnpDevice -InstanceId '{instanceId}' -Confirm:$false
-  Start-Sleep -Seconds {offSeconds}
+  Start-Sleep -Seconds {Math.Max(1, offSeconds)}
   Enable-PnpDevice -InstanceId '{instanceId}' -Confirm:$false
   'ok'
 }} catch {{
   'err: ' + $_.Exception.Message
 }}
 ";
-        var (code, stdout, stderr) = await Proc.RunPowerShellAsync(script, ct);
-        var text = (stdout + " " + stderr).Trim();
-        return (code == 0 && stdout.Contains("ok", StringComparison.OrdinalIgnoreCase), text);
+        var (psCode, psOut, psErr) = await Proc.RunPowerShellAsync(script, ct);
+        var text = (psOut + " " + psErr).Trim();
+        steps.Add($"pnp-cmdlets exit={psCode}{(text.Length > 0 ? $" ({text})" : "")}");
+        return (psCode == 0 && psOut.Contains("ok", StringComparison.OrdinalIgnoreCase), string.Join("; ", steps));
+    }
+
+    private static string Short(string stdout, string stderr)
+    {
+        var text = (stdout + " " + stderr).Replace("\r", " ").Replace("\n", " ").Trim();
+        return text.Length > 160 ? text[..160] : text;
     }
 }

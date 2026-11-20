@@ -15,6 +15,7 @@ namespace UsbSerialTray.Services;
 public sealed class HubRecoveryService
 {
     private readonly PnpService _pnp = new();
+    private readonly UsbipdService _usbipd = new();
     private readonly Func<AppConfig> _config;
     private readonly SemaphoreSlim _wake = new(0, 1);
     private CancellationTokenSource? _cts;
@@ -87,6 +88,18 @@ public sealed class HubRecoveryService
         catch (SemaphoreFullException) { /* a wake-up is already pending */ }
     }
 
+
+    /// <summary>
+    /// Presence via usbipd (bound devices have no PnP node/COM port), with the
+    /// PnP query as a fallback when usbipd itself is unavailable.
+    /// </summary>
+    private async Task<bool> IsSerialPresentAsync(CancellationToken ct = default)
+    {
+        var listed = await _usbipd.HasDeviceAsync("1a86:55d2", ct);
+        if (listed.HasValue) return listed.Value;
+        return await _pnp.IsSerialPresentAsync();
+    }
+
     private async Task LoopAsync(CancellationToken ct)
     {
         DateTime? missingSince = null;
@@ -107,7 +120,7 @@ public sealed class HubRecoveryService
                 Log.Write("冷却结束，重新允许自动恢复");
             }
 
-            var present = await _pnp.IsSerialPresentAsync();
+            var present = await IsSerialPresentAsync(ct);
 
             if (present)
             {
@@ -231,19 +244,18 @@ public sealed class HubRecoveryService
             var (ok, message) = await _pnp.ResetAsync(instanceId, 2, ct);
             if (!ok)
             {
-                Log.Write($"重置失败：{message}");
-                return false;
+                Log.Write($"重置失败（{instanceId}）：{message}");
+                continue; // try the next hub in the chain
             }
 
             await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, config.SettleSeconds)), ct);
-            if (await _pnp.IsSerialPresentAsync())
+            if (await IsSerialPresentAsync(ct))
             {
                 Log.Write("Hub 重置后串口恢复");
                 StatusChanged?.Invoke("Hub 重置成功，串口恢复");
                 return true;
             }
-            Log.Write($"第 {attempt} 次重置后串口仍未出现");
-            return false;
+            Log.Write($"重置 {instanceId} 后串口仍未出现，尝试下一级");
         }
 
         Log.Write("候选 Hub 都不存在（可能整条链路都掉电）");
