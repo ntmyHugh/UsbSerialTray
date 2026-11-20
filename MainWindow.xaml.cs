@@ -63,6 +63,11 @@ public partial class MainWindow : Window
         SettleBox.Text = _config.SettleSeconds.ToString();
         CooldownBox.Text = _config.CooldownSeconds.ToString();
         AutoRecoverCheck.IsChecked = _config.AutoRecover;
+        AutoAttachCheck.IsChecked = _config.AutoAttachRemote;
+        SshHostBox.Text = _config.SshHost;
+        RemoteCommandBox.Text = _config.RemoteAttachCommand;
+        HubOverrideBox.Text = string.Join(", ", _config.HubOverride);
+        AutostartCheck.IsChecked = _config.Autostart;
     }
 
     private static int ParseInt(string text, int fallback, int min, int max)
@@ -78,6 +83,16 @@ public partial class MainWindow : Window
         _config.SettleSeconds = ParseInt(SettleBox.Text, 8, 1, 120);
         _config.CooldownSeconds = ParseInt(CooldownBox.Text, 300, 10, 3600);
         _config.AutoRecover = AutoRecoverCheck.IsChecked == true;
+        _config.AutoAttachRemote = AutoAttachCheck.IsChecked == true;
+        _config.SshHost = string.IsNullOrWhiteSpace(SshHostBox.Text) ? "linuxServer" : SshHostBox.Text.Trim();
+        _config.RemoteAttachCommand = string.IsNullOrWhiteSpace(RemoteCommandBox.Text)
+            ? "bash $HOME/.dsh/bin/serial.sh ensure --wait 30"
+            : RemoteCommandBox.Text.Trim();
+        _config.HubOverride = HubOverrideBox.Text
+            .Split([',', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
+        _config.Autostart = AutostartCheck.IsChecked == true;
+        ApplyAutostart(_config.Autostart);
         _config.Save();
         LoadSettingsIntoUi();
         Log.Write("设置已保存");
@@ -170,6 +185,32 @@ public partial class MainWindow : Window
             _recovery.Start();
             MonitorButton.Content = "停止监控";
             Log.Write("监控已启动");
+        }
+    }
+
+    private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunValueName = "DshSerialTray";
+
+    private static void ApplyAutostart(bool enabled)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
+            if (key is null) return;
+            if (enabled)
+            {
+                var exe = Environment.ProcessPath;
+                if (!string.IsNullOrEmpty(exe))
+                    key.SetValue(RunValueName, "\"" + exe + "\"");
+            }
+            else
+            {
+                key.DeleteValue(RunValueName, throwOnMissingValue: false);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write("设置开机启动失败：" + ex.Message);
         }
     }
 }

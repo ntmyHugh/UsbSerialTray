@@ -25,6 +25,16 @@ public sealed class AppConfig
     /// <summary>Optional instance IDs to try when auto-detection cannot find a hub.</summary>
     public List<string> HubOverride { get; set; } = [];
 
+    /// <summary>After the serial recovers, re-attach it on the remote host over SSH.</summary>
+    public bool AutoAttachRemote { get; set; } = false;
+
+    public string SshHost { get; set; } = "linuxServer";
+
+    public string RemoteAttachCommand { get; set; } = "bash $HOME/.dsh/bin/serial.sh ensure --wait 30";
+
+    /// <summary>Register the app in HKCU Run at logon.</summary>
+    public bool Autostart { get; set; } = false;
+
     public static string Directory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DshSerialTray");
 

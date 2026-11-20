@@ -5,7 +5,7 @@ Windows 托盘小工具，替代 `Zed-DSH.bat` 中与串口相关的部分：
 - 列出 `usbipd-win` 设备并一键 **share / unshare**（bind/unbind）；
 - 监控 CH342 串口（`/dev/ttyACM*` 对应的 Windows 侧 `VID_1A86:55D2`），板子重启后 Hub 未重新枚举时，自动 **重置父级 USB Hub** 强制重新识别；
 - 关闭窗口折叠到系统托盘，右键菜单可退出；
-- 检测间隔、去抖、重试次数、冷却时间均可配置。
+- 检测间隔、去抖、重试次数、冷却时间均可配置；\n- WMI 事件驱动（设备消失/出现立即唤醒检查）+ 定时轮询兜底；\n- 串口恢复后可选通过 SSH 在远端执行 serial.sh ensure 重新挂载；\n- 可选开机启动（HKCU Run）。
 
 ## 运行
 
