@@ -1,0 +1,175 @@
+using System.Collections.ObjectModel;
+using System.Windows;
+using DshSerialTray.Services;
+
+namespace DshSerialTray;
+
+public partial class MainWindow : Window
+{
+    private readonly UsbipdService _usbipd = new();
+    private readonly HubRecoveryService _recovery;
+    private readonly ObservableCollection<UsbDevice> _devices = [];
+    private readonly AppConfig _config;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        _config = AppConfig.Load();
+        _recovery = new HubRecoveryService(() => _config);
+        _recovery.SerialPresenceChanged += present => Dispatcher.Invoke(() => SetSerialStatus(present));
+        _recovery.StatusChanged += text => Dispatcher.Invoke(() => MonitorStatusText.Text = text);
+        Log.LineWritten += line => Dispatcher.Invoke(() => AppendLog(line));
+
+        DeviceGrid.ItemsSource = _devices;
+        LoadSettingsIntoUi();
+        _recovery.Start();
+        MonitorButton.Content = "停止监控";
+        _ = RefreshDevicesAsync();
+    }
+
+    private bool IsExiting =>
+        Application.Current is App { Exiting: true };
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (!IsExiting)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+        base.OnClosing(e);
+    }
+
+    private void AppendLog(string line)
+    {
+        LogBox.AppendText(line + Environment.NewLine);
+        LogBox.ScrollToEnd();
+    }
+
+    private void SetSerialStatus(bool present)
+    {
+        SerialStatusText.Text = present ? "CH342 在线" : "CH342 缺失";
+        SerialStatusText.Foreground = present
+            ? System.Windows.Media.Brushes.Green
+            : System.Windows.Media.Brushes.OrangeRed;
+    }
+
+    private void LoadSettingsIntoUi()
+    {
+        IntervalBox.Text = _config.IntervalSeconds.ToString();
+        DebounceBox.Text = _config.DebounceSeconds.ToString();
+        RetriesBox.Text = _config.MaxRetries.ToString();
+        SettleBox.Text = _config.SettleSeconds.ToString();
+        CooldownBox.Text = _config.CooldownSeconds.ToString();
+        AutoRecoverCheck.IsChecked = _config.AutoRecover;
+    }
+
+    private static int ParseInt(string text, int fallback, int min, int max)
+    {
+        return int.TryParse(text.Trim(), out var value) ? Math.Clamp(value, min, max) : fallback;
+    }
+
+    private void SaveSettingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        _config.IntervalSeconds = ParseInt(IntervalBox.Text, 2, 1, 60);
+        _config.DebounceSeconds = ParseInt(DebounceBox.Text, 5, 0, 60);
+        _config.MaxRetries = ParseInt(RetriesBox.Text, 3, 1, 20);
+        _config.SettleSeconds = ParseInt(SettleBox.Text, 8, 1, 120);
+        _config.CooldownSeconds = ParseInt(CooldownBox.Text, 300, 10, 3600);
+        _config.AutoRecover = AutoRecoverCheck.IsChecked == true;
+        _config.Save();
+        LoadSettingsIntoUi();
+        Log.Write("设置已保存");
+    }
+
+    private async void RefreshButton_Click(object sender, RoutedEventArgs e) => await RefreshDevicesAsync();
+
+    private async Task RefreshDevicesAsync()
+    {
+        try
+        {
+            var list = await _usbipd.ListAsync();
+            _devices.Clear();
+            foreach (var device in list) _devices.Add(device);
+            DeviceHintText.Text = $"共 {list.Count} 个设备";
+        }
+        catch (Exception ex)
+        {
+            DeviceHintText.Text = "读取设备失败";
+            Log.Write("读取 usbipd list 失败：" + ex.Message);
+        }
+    }
+
+    private async void BindButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DeviceGrid.SelectedItem is not UsbDevice device)
+        {
+            DeviceHintText.Text = "请先选择一个设备";
+            return;
+        }
+        try
+        {
+            Log.Write($"bind {device.BusId} ({device.Name})");
+            await _usbipd.BindAsync(device.BusId);
+            await RefreshDevicesAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Write("bind 失败：" + ex.Message);
+        }
+    }
+
+    private async void UnbindButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DeviceGrid.SelectedItem is not UsbDevice device)
+        {
+            DeviceHintText.Text = "请先选择一个设备";
+            return;
+        }
+        try
+        {
+            Log.Write($"unbind {device.BusId} ({device.Name})");
+            await _usbipd.UnbindAsync(device.BusId);
+            await RefreshDevicesAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Write("unbind 失败：" + ex.Message);
+        }
+    }
+
+    private async void UnbindAllButton_Click(object sender, RoutedEventArgs e)
+    {
+        var result = MessageBox.Show("将取消所有设备的共享，继续？", "DSH Serial Tray",
+            MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (result != MessageBoxResult.Yes) return;
+        try
+        {
+            Log.Write("unbind --all");
+            await _usbipd.UnbindAllAsync();
+            await RefreshDevicesAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Write("unbind --all 失败：" + ex.Message);
+        }
+    }
+
+    private async void MonitorButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_recovery.Running)
+        {
+            await _recovery.StopAsync();
+            MonitorButton.Content = "启动监控";
+            MonitorStatusText.Text = "已停止";
+            Log.Write("监控已停止");
+        }
+        else
+        {
+            _recovery.Start();
+            MonitorButton.Content = "停止监控";
+            Log.Write("监控已启动");
+        }
+    }
+}
