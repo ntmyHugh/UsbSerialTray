@@ -73,6 +73,17 @@
                 <CheckBox x:Name="AutoAttachCheck" Content="恢复后远端重新挂载" Margin="0,0,16,6" />
                 <CheckBox x:Name="AutostartCheck" Content="开机启动" Margin="0,0,16,6" />
                 <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
+                    <TextBlock Text="目标 Hub VID" Margin="0,0,4,0" />
+                    <TextBox x:Name="TargetVidBox" Width="60" />
+                    <TextBlock Text="PID" Margin="6,0,4,0" />
+                    <TextBox x:Name="TargetPidBox" Width="60" />
+                    <Button Content="探测 Hub" Margin="8,0,0,0" Click="DiscoverHubsButton_Click" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
+                    <TextBlock Text="目标 Hub" Margin="0,0,4,0" />
+                    <ComboBox x:Name="TargetHubCombo" Width="400" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
                     <TextBlock Text="SSH 主机" Margin="0,0,6,0" />
                     <TextBox x:Name="SshHostBox" Width="120" />
                 </StackPanel>

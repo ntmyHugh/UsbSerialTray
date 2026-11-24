@@ -28,6 +28,14 @@ public sealed class AppConfig
     /// <summary>Last observed parent-hub chain, cached so recovery also works while the serial is absent.</summary>
     public List<string> LastHubChain { get; set; } = [];
 
+    /// <summary>VID/PID of the machine-internal hub that carries the serial (never touch other hubs).</summary>
+    public string TargetHubVid { get; set; } = "05E3";
+    public string TargetHubPid { get; set; } = "0610";
+
+    /// <summary>Exact instance ID of the target hub; disambiguates identical VID/PID hubs.</summary>
+    public string TargetHubInstance { get; set; } = "";
+
+
     /// <summary>After the serial recovers, re-attach it on the remote host over SSH.</summary>
     public bool AutoAttachRemote { get; set; } = false;
 

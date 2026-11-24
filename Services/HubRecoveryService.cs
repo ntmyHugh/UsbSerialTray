@@ -63,7 +63,11 @@ public sealed class HubRecoveryService
     /// </summary>
     private async Task ReenableDisabledHubsAsync(CancellationToken ct)
     {
-        foreach (var instanceId in _lastChain)
+        var targets = new List<string>();
+        var configured = _config().TargetHubInstance;
+        if (!string.IsNullOrWhiteSpace(configured)) targets.Add(configured);
+        targets.AddRange(_lastChain);
+        foreach (var instanceId in targets.Distinct())
         {
             try
             {
@@ -228,62 +232,60 @@ public sealed class HubRecoveryService
 
     private async Task<bool> TryRecoverAsync(int attempt, AppConfig config, CancellationToken ct)
     {
-        var candidates = new List<string>();
-        var source = "";
+        var target = await ResolveTargetHubAsync(config, ct);
+        if (target is null) return false;
 
-        // Prefer a live chain (serial present is unlikely here), then the cached
-        // chain from the last time the serial was up, then manual overrides.
-        var live = await _pnp.GetParentChainAsync(ct);
-        foreach (var (instanceId, _) in live)
+        Log.Write($"目标 Hub：{target.Name} {target.InstanceId} (VID {target.Vid} PID {target.Pid})");
+        StatusChanged?.Invoke("正在重置机器内部 Hub…");
+        var (ok, message) = await _pnp.ResetAsync(target.InstanceId, 2, ct);
+        if (!ok)
         {
-            if (instanceId.Contains("VID_1A86&PID_55D2", StringComparison.OrdinalIgnoreCase)) continue;
-            candidates.Add(instanceId);
-        }
-        if (candidates.Count > 0) source = "实时探测";
-        else if (_lastChain.Count > 0) { candidates.AddRange(_lastChain); source = "缓存链"; }
-        else if (config.HubOverride.Count > 0) { candidates.AddRange(config.HubOverride); source = "HubOverride"; }
-
-        candidates.AddRange(config.HubOverride.Where(id => !string.IsNullOrWhiteSpace(id) && !candidates.Contains(id)));
-        candidates = candidates.Distinct().ToList();
-
-        if (candidates.Count == 0)
-        {
-            Log.Write("没有可用的父 Hub（串口设备不在，且没有缓存链/HubOverride）");
+            Log.Write($"重置失败：{message}");
             return false;
         }
 
-        Log.Write($"恢复使用 {source} 的 Hub 候选：" + string.Join(", ", candidates));
-
-        foreach (var instanceId in candidates)
+        await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, config.SettleSeconds)), ct);
+        if (await IsSerialPresentAsync(ct))
         {
-            if (!await _pnp.IsPresentAsync(instanceId, ct))
-            {
-                Log.Write($"跳过不存在的 Hub：{instanceId}");
-                continue;
-            }
-
-            Log.Write($"重置父 Hub：{instanceId}");
-            StatusChanged?.Invoke("正在重置父 Hub…");
-            var (ok, message) = await _pnp.ResetAsync(instanceId, 2, ct);
-            if (!ok)
-            {
-                Log.Write($"重置失败（{instanceId}）：{message}");
-                return false;
-            }
-
-            await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, config.SettleSeconds)), ct);
-            if (await IsSerialPresentAsync(ct))
-            {
-                Log.Write("Hub 重置后串口恢复");
-                StatusChanged?.Invoke("Hub 重置成功，串口恢复");
-                return true;
-            }
-            Log.Write($"重置 {instanceId} 后串口仍未出现");
-            return false;
+            Log.Write("Hub 重置后串口恢复");
+            StatusChanged?.Invoke("Hub 重置成功，串口恢复");
+            return true;
         }
-
-        Log.Write("候选 Hub 都不存在（可能整条链路都掉电）");
+        Log.Write($"第 {attempt} 次重置后串口仍未出现");
         return false;
+    }
+
+    /// <summary>
+    /// Resolve the single machine-internal hub by VID/PID (plus an optional exact
+    /// instance ID). Recovery never walks up to other hubs.
+    /// </summary>
+    private async Task<PnpService.UsbHub?> ResolveTargetHubAsync(AppConfig config, CancellationToken ct)
+    {
+        var hubs = await _pnp.GetUsbHubsAsync(ct);
+        var matches = hubs
+            .Where(h => h.Vid.Equals(config.TargetHubVid, StringComparison.OrdinalIgnoreCase)
+                     && h.Pid.Equals(config.TargetHubPid, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (matches.Count == 0)
+        {
+            Log.Write($"未找到 VID {config.TargetHubVid} PID {config.TargetHubPid} 的 Hub（USB 链路可能整体掉电）");
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(config.TargetHubInstance))
+        {
+            var exact = matches.FirstOrDefault(h =>
+                h.InstanceId.Equals(config.TargetHubInstance, StringComparison.OrdinalIgnoreCase));
+            if (exact is not null) return exact;
+            Log.Write("配置的目标实例不在当前匹配列表中：" + config.TargetHubInstance);
+        }
+
+        if (matches.Count == 1) return matches[0];
+
+        Log.Write("匹配到多个同型号 Hub，请选择目标实例：" +
+                  string.Join(", ", matches.Select(h => h.InstanceId)));
+        return null;
     }
 
     private async Task AttachRemoteAsync(AppConfig config, CancellationToken ct)

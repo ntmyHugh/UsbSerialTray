@@ -10,7 +10,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>UsbSerialTray</AssemblyName>
     <RootNamespace>UsbSerialTray</RootNamespace>
-    <Version>0.3.3</Version>
+    <Version>0.4.0</Version>
     <AssemblyTitle>USB Serial Tray</AssemblyTitle>
     <Product>USB Serial Tray</Product>
     <Description>usbipd device sharing and USB-hub recovery for the DSH serial bridge</Description>

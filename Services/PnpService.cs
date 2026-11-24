@@ -63,6 +63,35 @@ while ($true) {{
         return chain;
     }
 
+    /// <summary>A USB hub present on the system, with its VID/PID parsed from the instance ID.</summary>
+    public sealed record UsbHub(string InstanceId, string Name, string Vid, string Pid);
+
+    /// <summary>List present USB hubs (root hubs excluded: they have no USB\VID_ instance).</summary>
+    public async Task<List<UsbHub>> GetUsbHubsAsync(CancellationToken ct = default)
+    {
+        var script = @"
+Get-PnpDevice -PresentOnly -Class USB -ErrorAction SilentlyContinue |
+  Where-Object { $_.InstanceId -like 'USB\VID_*' } |
+  ForEach-Object { $_.InstanceId + ""`t"" + $_.FriendlyName }
+";
+        var (code, stdout, _) = await Proc.RunPowerShellAsync(script, ct);
+        var hubs = new List<UsbHub>();
+        if (code != 0) return hubs;
+
+        foreach (var raw in stdout.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0) continue;
+            var tab = line.IndexOf('\t');
+            var id = tab < 0 ? line : line[..tab];
+            var name = tab < 0 ? string.Empty : line[(tab + 1)..];
+            var m = System.Text.RegularExpressions.Regex.Match(id, @"VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})");
+            if (!m.Success) continue;
+            hubs.Add(new UsbHub(id, name, m.Groups[1].Value.ToUpperInvariant(), m.Groups[2].Value.ToUpperInvariant()));
+        }
+        return hubs;
+    }
+
     /// <summary>True when the given device instance currently exists.</summary>
     public async Task<bool> IsPresentAsync(string instanceId, CancellationToken ct = default)
     {

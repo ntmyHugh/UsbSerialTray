@@ -7,6 +7,11 @@ namespace UsbSerialTray;
 public partial class MainWindow : Window
 {
     private readonly UsbipdService _usbipd = new();
+    private readonly PnpService _pnp = new();
+    private sealed record HubItem(string InstanceId, string Label)
+    {
+        public override string ToString() => Label;
+    }
     private readonly HubRecoveryService _recovery;
     private readonly ObservableCollection<UsbDevice> _devices = [];
     private readonly AppConfig _config;
@@ -25,6 +30,7 @@ public partial class MainWindow : Window
         _recovery.Start();
         MonitorButton.Content = "停止监控";
         _ = RefreshDevicesAsync();
+        _ = RefreshTargetHubListAsync();
     }
 
     private bool IsExiting =>
@@ -68,6 +74,8 @@ public partial class MainWindow : Window
         RemoteCommandBox.Text = _config.RemoteAttachCommand;
         HubOverrideBox.Text = string.Join(", ", _config.HubOverride);
         AutostartCheck.IsChecked = _config.Autostart;
+        TargetVidBox.Text = _config.TargetHubVid;
+        TargetPidBox.Text = _config.TargetHubPid;
     }
 
     private static int ParseInt(string text, int fallback, int min, int max)
@@ -92,6 +100,9 @@ public partial class MainWindow : Window
             .Split([',', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToList();
         _config.Autostart = AutostartCheck.IsChecked == true;
+        _config.TargetHubVid = string.IsNullOrWhiteSpace(TargetVidBox.Text) ? "05E3" : TargetVidBox.Text.Trim().ToUpperInvariant();
+        _config.TargetHubPid = string.IsNullOrWhiteSpace(TargetPidBox.Text) ? "0610" : TargetPidBox.Text.Trim().ToUpperInvariant();
+        _config.TargetHubInstance = (TargetHubCombo.SelectedItem as HubItem)?.InstanceId ?? _config.TargetHubInstance;
         ApplyAutostart(_config.Autostart);
         _config.Save();
         LoadSettingsIntoUi();
@@ -190,6 +201,38 @@ public partial class MainWindow : Window
 
     private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValueName = "UsbSerialTray";
+
+    private async void DiscoverHubsButton_Click(object sender, RoutedEventArgs e) => await RefreshTargetHubListAsync();
+
+    private async Task RefreshTargetHubListAsync()
+    {
+        try
+        {
+            var vid = string.IsNullOrWhiteSpace(TargetVidBox.Text) ? _config.TargetHubVid : TargetVidBox.Text.Trim();
+            var pid = string.IsNullOrWhiteSpace(TargetPidBox.Text) ? _config.TargetHubPid : TargetPidBox.Text.Trim();
+            var hubs = await _pnp.GetUsbHubsAsync();
+            var matches = hubs
+                .Where(h => h.Vid.Equals(vid, StringComparison.OrdinalIgnoreCase)
+                         && h.Pid.Equals(pid, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            var items = matches
+                .Select(h => new HubItem(h.InstanceId, $"{h.Name}  [{h.InstanceId}]"))
+                .ToList();
+            TargetHubCombo.ItemsSource = items;
+
+            var selected = items.FirstOrDefault(item =>
+                item.InstanceId.Equals(_config.TargetHubInstance, StringComparison.OrdinalIgnoreCase));
+            if (selected is not null) TargetHubCombo.SelectedItem = selected;
+            else if (items.Count == 1) TargetHubCombo.SelectedIndex = 0;
+
+            Log.Write($"探测到 {matches.Count} 个匹配 VID {vid} PID {pid} 的 Hub");
+        }
+        catch (Exception ex)
+        {
+            Log.Write("探测目标 Hub 失败：" + ex.Message);
+        }
+    }
 
     private static void ApplyAutostart(bool enabled)
     {
