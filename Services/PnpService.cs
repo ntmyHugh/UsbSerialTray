@@ -74,6 +74,33 @@ if ($d) {{ 'yes' }} else {{ 'no' }}
         return code == 0 && stdout.Trim().Equals("yes", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>True when the device is present but disabled (CM_PROB_DISABLED).</summary>
+    public async Task<bool> IsDisabledAsync(string instanceId, CancellationToken ct = default)
+    {
+        var script = $@"
+$d = Get-PnpDevice -InstanceId '{instanceId}' -ErrorAction SilentlyContinue
+if ($d -and ($d.Status -eq 'Error' -or $d.Problem -eq 'CM_PROB_DISABLED')) {{ 'yes' }} else {{ 'no' }}
+";
+        var (code, stdout, _) = await Proc.RunPowerShellAsync(script, ct);
+        return code == 0 && stdout.Trim().Equals("yes", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Enable a device, retrying and verifying it is no longer disabled.</summary>
+    public async Task<(bool Ok, string Message)> EnableAsync(string instanceId, int attempts = 3, CancellationToken ct = default)
+    {
+        var messages = new List<string>();
+        for (var i = 1; i <= attempts; i++)
+        {
+            var (code, stdout, stderr) = await Proc.RunAsync("pnputil", $"/enable-device \"{instanceId}\"", ct);
+            var text = Short(stdout, stderr);
+            messages.Add($"try{i} exit={code}{(text.Length > 0 ? $" ({text})" : "")}");
+            if (!await IsDisabledAsync(instanceId, ct))
+                return (true, string.Join("; ", messages));
+            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+        }
+        return (false, string.Join("; ", messages));
+    }
+
     /// <summary>
     /// Force downstream re-enumeration. Tries pnputil restart first (most
     /// reliable for hubs), then a disable/enable cycle, then the PnP cmdlets.
@@ -94,11 +121,24 @@ if ($d) {{ 'yes' }} else {{ 'no' }}
         steps.Add($"disable-device exit={offCode}" + (offDetail.Length > 0 ? $" ({offDetail})" : ""));
         if (offCode == 0)
         {
-            await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, offSeconds)), ct);
-            var (onCode, onOut, onErr) = await Proc.RunAsync("pnputil", $"/enable-device \"{instanceId}\"", ct);
-            var onDetail = Short(onOut, onErr);
-            steps.Add($"enable-device exit={onCode}" + (onDetail.Length > 0 ? $" ({onDetail})" : ""));
-            return (onCode == 0, string.Join("; ", steps));
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, offSeconds)), ct);
+                var (enabled, enableMessage) = await EnableAsync(instanceId, 3, ct);
+                steps.Add("enable-device " + enableMessage);
+                return (enabled, string.Join("; ", steps));
+            }
+            finally
+            {
+                // Never leave a hub disabled: that can take a keyboard or mouse
+                // offline until the next manual re-enable.
+                if (await IsDisabledAsync(instanceId, ct))
+                {
+                    var (safetyOk, safetyMessage) = await EnableAsync(instanceId, 3, ct);
+                    steps.Add("SAFETY-enable " + (safetyOk ? "ok" : "FAILED") + " " + safetyMessage);
+                    Log.Write($"严重：Hub 仍被禁用，安全重试{(safetyOk ? "成功" : "失败")}：{instanceId}");
+                }
+            }
         }
 
         // 3) Fallback to the PnP cmdlets.

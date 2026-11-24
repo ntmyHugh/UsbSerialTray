@@ -39,6 +39,7 @@ public sealed class HubRecoveryService
         if (Running) return;
         _cts = new CancellationTokenSource();
         StartWatcher();
+        _ = Task.Run(() => ReenableDisabledHubsAsync(_cts.Token));
         _loop = Task.Run(() => LoopAsync(_cts.Token));
     }
 
@@ -54,6 +55,28 @@ public sealed class HubRecoveryService
         _cts.Dispose();
         _cts = null;
         _loop = null;
+    }
+
+    /// <summary>
+    /// Safety net on startup: if a cached hub was left disabled by an earlier
+    /// reset, enable it again (a disabled hub can take the keyboard offline).
+    /// </summary>
+    private async Task ReenableDisabledHubsAsync(CancellationToken ct)
+    {
+        foreach (var instanceId in _lastChain)
+        {
+            try
+            {
+                if (!await _pnp.IsDisabledAsync(instanceId, ct)) continue;
+                Log.Write($"启动检查：发现被禁用的 Hub，正在恢复 {instanceId}");
+                var (ok, message) = await _pnp.EnableAsync(instanceId, 3, ct);
+                Log.Write($"启动检查：Hub 恢复{(ok ? "成功" : "失败")}：{message}");
+            }
+            catch (Exception ex)
+            {
+                Log.Write("启动安全检查失败：" + ex.Message);
+            }
+        }
     }
 
     private void StartWatcher()
@@ -245,7 +268,7 @@ public sealed class HubRecoveryService
             if (!ok)
             {
                 Log.Write($"重置失败（{instanceId}）：{message}");
-                continue; // try the next hub in the chain
+                return false;
             }
 
             await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, config.SettleSeconds)), ct);
@@ -255,7 +278,8 @@ public sealed class HubRecoveryService
                 StatusChanged?.Invoke("Hub 重置成功，串口恢复");
                 return true;
             }
-            Log.Write($"重置 {instanceId} 后串口仍未出现，尝试下一级");
+            Log.Write($"重置 {instanceId} 后串口仍未出现");
+            return false;
         }
 
         Log.Write("候选 Hub 都不存在（可能整条链路都掉电）");
