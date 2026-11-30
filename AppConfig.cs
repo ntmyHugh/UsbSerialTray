@@ -5,8 +5,14 @@ namespace UsbSerialTray;
 
 public sealed class AppConfig
 {
-    /// <summary>Seconds between serial-presence checks.</summary>
-    public int IntervalSeconds { get; set; } = 2;
+    /// <summary>How long a fast-probe window lasts after the serial disappears.</summary>
+    public int ProbeWindowSeconds { get; set; } = 30;
+
+    /// <summary>Check interval inside the probe window.</summary>
+    public int ProbeIntervalSeconds { get; set; } = 5;
+
+    /// <summary>Heartbeat when idle; 0 means fully silent until an event or manual check.</summary>
+    public int IdleHeartbeatSeconds { get; set; } = 120;
 
     /// <summary>Seconds the serial must stay missing before a hub reset is attempted.</summary>
     public int DebounceSeconds { get; set; } = 5;

@@ -10,7 +10,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>UsbSerialTray</AssemblyName>
     <RootNamespace>UsbSerialTray</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>0.5.0</Version>
     <AssemblyTitle>USB Serial Tray</AssemblyTitle>
     <Product>USB Serial Tray</Product>
     <Description>usbipd device sharing and USB-hub recovery for the DSH serial bridge</Description>
@@ -21,9 +21,5 @@
     <SelfContained>true</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
   </PropertyGroup>
-
-  <ItemGroup>
-    <PackageReference Include="System.Management" Version="9.0.0" />
-  </ItemGroup>
 
 </Project>

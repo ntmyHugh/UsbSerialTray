@@ -1,33 +1,9 @@
-using System.Management;
-
 namespace UsbSerialTray.Services;
 
 /// <summary>USB/PnP queries and hub recovery through the Windows PnP cmdlets and pnputil.</summary>
 public sealed class PnpService
 {
     private const string SerialIdPrefix = @"USB\VID_1A86&PID_55D2";
-
-    /// <summary>True when any CH342 interface (COM3/COM4) is present.</summary>
-    public Task<bool> IsSerialPresentAsync()
-    {
-        return Task.Run(() =>
-        {
-            try
-            {
-                using var searcher = new ManagementObjectSearcher(
-                    @"SELECT DeviceID FROM Win32_PnPEntity WHERE DeviceID LIKE 'USB\\VID_1A86&PID_55D2%'");
-                using var results = searcher.Get();
-                return results.Count > 0;
-            }
-            catch (Exception ex)
-            {
-                // Treat "unknown" as present: a transient WMI failure must not
-                // trigger a hub reset.
-                Log.Write("查询串口状态失败（按在线处理）：" + ex.Message);
-                return true;
-            }
-        });
-    }
 
     /// <summary>
     /// Parent chain above the CH342 composite device, immediate parent first.

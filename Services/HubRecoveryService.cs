@@ -1,33 +1,31 @@
-using System.Management;
 using System.Threading;
 
 namespace UsbSerialTray.Services;
 
 /// <summary>
-/// Watches the CH342 serial and power-cycles a parent USB hub when the board's
-/// USB link does not re-enumerate after a reboot.
+/// Watches the CH342 serial with a three-state machine:
+///   Active  -> no polling; wakes on USB hub device events (plus a slow heartbeat)
+///   Probing -> after a disappearance, checks every ProbeIntervalSeconds for
+///              ProbeWindowSeconds and attempts a hub reset when needed
+///   Idle    -> silent; waits for an event, the idle heartbeat or a manual check
 ///
-/// Presence is checked by polling (configurable interval) and awoken early by a
-/// WMI PnP event. The parent-hub chain is cached while the serial is present,
-/// because that is the only time it can be discovered — recovery needs it
-/// exactly when the serial has disappeared.
+/// The WMI PnP queries used earlier were removed: a single Win32_PnPEntity
+/// enumeration takes seconds and a WITHIN-1 WMI event subscription keeps the
+/// provider busy permanently.
 /// </summary>
 public sealed class HubRecoveryService
 {
+    private enum State { Active, Probing, Idle }
+
     private readonly PnpService _pnp = new();
     private readonly UsbipdService _usbipd = new();
+    private readonly DeviceEventWatcher _deviceEvents = new();
+    private readonly ManualResetEventSlim _wake = new(false);
     private readonly Func<AppConfig> _config;
-    private readonly SemaphoreSlim _wake = new(0, 1);
     private CancellationTokenSource? _cts;
     private Task? _loop;
-    private ManagementEventWatcher? _watcher;
-    private List<string> _lastChain;
 
-    public HubRecoveryService(Func<AppConfig> config)
-    {
-        _config = config;
-        _lastChain = config().LastHubChain.ToList();
-    }
+    public HubRecoveryService(Func<AppConfig> config) => _config = config;
 
     public event Action<bool>? SerialPresenceChanged;
     public event Action<string>? StatusChanged;
@@ -38,8 +36,9 @@ public sealed class HubRecoveryService
     {
         if (Running) return;
         _cts = new CancellationTokenSource();
-        StartWatcher();
-        _ = Task.Run(() => ReenableDisabledHubsAsync(_cts.Token));
+        _deviceEvents.Changed += Wake;
+        _deviceEvents.Start();
+        _ = Task.Run(() => ReenableDisabledTargetAsync(_cts.Token));
         _loop = Task.Run(() => LoopAsync(_cts.Token));
     }
 
@@ -47,7 +46,9 @@ public sealed class HubRecoveryService
     {
         if (_cts is null) return;
         _cts.Cancel();
-        StopWatcher();
+        _wake.Set();
+        _deviceEvents.Changed -= Wake;
+        _deviceEvents.Dispose();
         if (_loop is not null)
         {
             try { await _loop; } catch (OperationCanceledException) { /* expected */ }
@@ -55,112 +56,42 @@ public sealed class HubRecoveryService
         _cts.Dispose();
         _cts = null;
         _loop = null;
-    }
-
-    /// <summary>
-    /// Safety net on startup: if a cached hub was left disabled by an earlier
-    /// reset, enable it again (a disabled hub can take the keyboard offline).
-    /// </summary>
-    private async Task ReenableDisabledHubsAsync(CancellationToken ct)
-    {
-        var targets = new List<string>();
-        var configured = _config().TargetHubInstance;
-        if (!string.IsNullOrWhiteSpace(configured)) targets.Add(configured);
-        targets.AddRange(_lastChain);
-        foreach (var instanceId in targets.Distinct())
-        {
-            try
-            {
-                if (!await _pnp.IsDisabledAsync(instanceId, ct)) continue;
-                Log.Write($"启动检查：发现被禁用的 Hub，正在恢复 {instanceId}");
-                var (ok, message) = await _pnp.EnableAsync(instanceId, 3, ct);
-                Log.Write($"启动检查：Hub 恢复{(ok ? "成功" : "失败")}：{message}");
-            }
-            catch (Exception ex)
-            {
-                Log.Write("启动安全检查失败：" + ex.Message);
-            }
-        }
-    }
-
-    private void StartWatcher()
-    {
-        try
-        {
-            var query = new WqlEventQuery(
-                "SELECT * FROM __InstanceOperationEvent WITHIN 1 " +
-                "WHERE TargetInstance ISA 'Win32_PnPEntity' " +
-                @"AND TargetInstance.DeviceID LIKE 'USB\\VID_1A86&PID_55D2%'");
-            _watcher = new ManagementEventWatcher(query);
-            _watcher.EventArrived += (_, _) => Wake();
-            _watcher.Start();
-        }
-        catch (Exception ex)
-        {
-            Log.Write("WMI 事件订阅失败，退回纯轮询：" + ex.Message);
-            _watcher = null;
-        }
-    }
-
-    private void StopWatcher()
-    {
-        try { _watcher?.Stop(); } catch { /* ignore */ }
-        _watcher?.Dispose();
-        _watcher = null;
+        _wake.Reset();
     }
 
     private void Wake()
     {
-        try { _wake.Release(); }
-        catch (SemaphoreFullException) { /* a wake-up is already pending */ }
+        _wake.Set();
     }
 
-
-    /// <summary>
-    /// Presence via usbipd (bound devices have no PnP node/COM port), with the
-    /// PnP query as a fallback when usbipd itself is unavailable.
-    /// </summary>
     private async Task<bool> IsSerialPresentAsync(CancellationToken ct = default)
     {
         var listed = await _usbipd.HasDeviceAsync("1a86:55d2", ct);
         if (listed.HasValue) return listed.Value;
-        return await _pnp.IsSerialPresentAsync();
+        Log.Write("usbipd list 不可用，无法判断串口状态");
+        return false;
     }
 
     private async Task LoopAsync(CancellationToken ct)
     {
-        DateTime? missingSince = null;
-        DateTime cooldownUntil = DateTime.MinValue;
+        State? state = null;
+        DateTime probeDeadline = default;
         var attempts = 0;
+        var lastAttempt = DateTime.MinValue;
         bool? lastKnown = null;
 
         while (!ct.IsCancellationRequested)
         {
             var config = _config();
-
-            // Leaving cooldown must re-arm the retry budget, otherwise a single
-            // outage would permanently disable recovery.
-            if (cooldownUntil != DateTime.MinValue && DateTime.UtcNow >= cooldownUntil)
-            {
-                cooldownUntil = DateTime.MinValue;
-                attempts = 0;
-                Log.Write("冷却结束，重新允许自动恢复");
-            }
-
             var present = await IsSerialPresentAsync(ct);
-
-            if (present)
-            {
-                await RememberChainAsync(config, ct);
-            }
 
             if (lastKnown != present)
             {
                 var wasMissing = lastKnown == false;
                 lastKnown = present;
                 SerialPresenceChanged?.Invoke(present);
-                Log.Write(present ? "串口已出现" : "串口消失");
-                StatusChanged?.Invoke(present ? "串口在线" : "串口缺失");
+                Log.Write(present ? "串口在线" : "串口不可用");
+                StatusChanged?.Invoke(present ? "串口在线" : "串口不可用");
                 if (present && wasMissing && config.AutoAttachRemote)
                 {
                     _ = AttachRemoteAsync(config, ct);
@@ -169,64 +100,63 @@ public sealed class HubRecoveryService
 
             if (present)
             {
-                missingSince = null;
+                if (state != State.Active)
+                {
+                    state = State.Active;
+                    StatusChanged?.Invoke("串口在线（事件驱动）");
+                }
                 attempts = 0;
             }
-            else if (config.AutoRecover)
+            else
             {
-                missingSince ??= DateTime.UtcNow;
-                var missingFor = DateTime.UtcNow - missingSince.Value;
-                if (missingFor.TotalSeconds >= config.DebounceSeconds &&
-                    DateTime.UtcNow >= cooldownUntil &&
-                    attempts < config.MaxRetries)
+                if (state is null or State.Active)
                 {
-                    attempts++;
-                    StatusChanged?.Invoke($"尝试恢复 Hub（第 {attempts}/{config.MaxRetries} 次）…");
-                    var ok = await TryRecoverAsync(attempts, config, ct);
-                    if (ok)
+                    state = State.Probing;
+                    probeDeadline = DateTime.UtcNow.AddSeconds(Math.Max(5, config.ProbeWindowSeconds));
+                    attempts = 0;
+                    lastAttempt = DateTime.MinValue;
+                    Log.Write($"串口不可用，进入 {Math.Max(5, config.ProbeWindowSeconds)}s 探测窗口");
+                }
+
+                if (state == State.Probing)
+                {
+                    var now = DateTime.UtcNow;
+                    if (now >= probeDeadline || attempts >= config.MaxRetries)
                     {
-                        attempts = 0;
-                        missingSince = null;
+                        state = State.Idle;
+                        Log.Write($"探测窗口结束（重置 {attempts} 次），进入静默，等待事件或心跳");
+                        StatusChanged?.Invoke("静默等待串口事件");
                     }
-                    else if (attempts >= config.MaxRetries)
+                    else if ((now - lastAttempt).TotalSeconds >= Math.Max(1, config.DebounceSeconds))
                     {
-                        cooldownUntil = DateTime.UtcNow.AddSeconds(config.CooldownSeconds);
-                        StatusChanged?.Invoke($"Hub 恢复失败，暂停 {config.CooldownSeconds}s");
-                        Log.Write($"连续 {config.MaxRetries} 次恢复失败，进入冷却 {config.CooldownSeconds}s");
+                        attempts++;
+                        lastAttempt = now;
+                        StatusChanged?.Invoke($"尝试恢复（{attempts}/{config.MaxRetries}）…");
+                        await TryRecoverAsync(attempts, config, ct);
                     }
                 }
             }
 
-            var delay = TimeSpan.FromSeconds(Math.Max(1, config.IntervalSeconds));
+            var wait = state switch
+            {
+                State.Probing => TimeSpan.FromSeconds(Math.Max(1, config.ProbeIntervalSeconds)),
+                State.Active => TimeSpan.FromSeconds(Math.Max(30, config.IdleHeartbeatSeconds)),
+                _ => TimeSpan.FromSeconds(Math.Max(0, config.IdleHeartbeatSeconds)),
+            };
+
             try
             {
-                await _wake.WaitAsync(delay, ct);
+                if (wait <= TimeSpan.Zero)
+                {
+                    _wake.Wait(ct);
+                }
+                else
+                {
+                    _wake.Wait(wait, ct);
+                }
+                _wake.Reset();
             }
             catch (OperationCanceledException) { break; }
-        }
-    }
-
-    /// <summary>Cache the hub chain while the serial is present; it is the recovery target later.</summary>
-    private async Task RememberChainAsync(AppConfig config, CancellationToken ct)
-    {
-        try
-        {
-            var chain = await _pnp.GetParentChainAsync(ct);
-            var hubs = chain
-                .Select(item => item.InstanceId)
-                .Where(id => !id.Contains("VID_1A86&PID_55D2", StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            if (hubs.Count == 0) return;
-            if (hubs.SequenceEqual(_lastChain)) return;
-
-            _lastChain = hubs;
-            config.LastHubChain = hubs;
-            config.Save();
-            Log.Write("已缓存父 Hub 链：" + string.Join(" -> ", hubs));
-        }
-        catch (Exception ex)
-        {
-            Log.Write("缓存父 Hub 链失败：" + ex.Message);
         }
     }
 
@@ -286,6 +216,24 @@ public sealed class HubRecoveryService
         Log.Write("匹配到多个同型号 Hub，请选择目标实例：" +
                   string.Join(", ", matches.Select(h => h.InstanceId)));
         return null;
+    }
+
+    /// <summary>Safety net: if the configured target hub is disabled, enable it again.</summary>
+    private async Task ReenableDisabledTargetAsync(CancellationToken ct)
+    {
+        var instanceId = _config().TargetHubInstance;
+        if (string.IsNullOrWhiteSpace(instanceId)) return;
+        try
+        {
+            if (!await _pnp.IsDisabledAsync(instanceId, ct)) return;
+            Log.Write($"启动检查：目标 Hub 被禁用，正在恢复 {instanceId}");
+            var (ok, message) = await _pnp.EnableAsync(instanceId, 3, ct);
+            Log.Write($"启动检查：Hub 恢复{(ok ? "成功" : "失败")}：{message}");
+        }
+        catch (Exception ex)
+        {
+            Log.Write("启动安全检查失败：" + ex.Message);
+        }
     }
 
     private async Task AttachRemoteAsync(AppConfig config, CancellationToken ct)

@@ -63,7 +63,9 @@ public partial class MainWindow : Window
 
     private void LoadSettingsIntoUi()
     {
-        IntervalBox.Text = _config.IntervalSeconds.ToString();
+        ProbeIntervalBox.Text = _config.ProbeIntervalSeconds.ToString();
+        ProbeWindowBox.Text = _config.ProbeWindowSeconds.ToString();
+        HeartbeatBox.Text = _config.IdleHeartbeatSeconds.ToString();
         DebounceBox.Text = _config.DebounceSeconds.ToString();
         RetriesBox.Text = _config.MaxRetries.ToString();
         SettleBox.Text = _config.SettleSeconds.ToString();
@@ -85,7 +87,9 @@ public partial class MainWindow : Window
 
     private void SaveSettingsButton_Click(object sender, RoutedEventArgs e)
     {
-        _config.IntervalSeconds = ParseInt(IntervalBox.Text, 2, 1, 60);
+        _config.ProbeIntervalSeconds = ParseInt(ProbeIntervalBox.Text, 5, 1, 60);
+        _config.ProbeWindowSeconds = ParseInt(ProbeWindowBox.Text, 30, 5, 600);
+        _config.IdleHeartbeatSeconds = ParseInt(HeartbeatBox.Text, 120, 0, 3600);
         _config.DebounceSeconds = ParseInt(DebounceBox.Text, 5, 0, 60);
         _config.MaxRetries = ParseInt(RetriesBox.Text, 3, 1, 20);
         _config.SettleSeconds = ParseInt(SettleBox.Text, 8, 1, 120);

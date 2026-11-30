@@ -50,8 +50,16 @@
         <GroupBox Grid.Row="2" Header="自动恢复设置" Padding="8" Margin="0,8,0,8">
             <WrapPanel>
                 <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
-                    <TextBlock Text="检测间隔(s)" Margin="0,0,6,0" />
-                    <TextBox x:Name="IntervalBox" Width="50" />
+                    <TextBlock Text="探测间隔(s)" Margin="0,0,6,0" />
+                    <TextBox x:Name="ProbeIntervalBox" Width="50" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
+                    <TextBlock Text="探测窗口(s)" Margin="0,0,6,0" />
+                    <TextBox x:Name="ProbeWindowBox" Width="50" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
+                    <TextBlock Text="静默心跳(s)" Margin="0,0,6,0" />
+                    <TextBox x:Name="HeartbeatBox" Width="60" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Margin="0,0,16,6">
                     <TextBlock Text="去抖(s)" Margin="0,0,6,0" />

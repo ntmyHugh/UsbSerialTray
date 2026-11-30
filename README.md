@@ -1,5 +1,7 @@
 # USB Serial Tray
 
+> 0.5.0：移除全部 WMI（Win32_PnPEntity 全量枚举 ~3.3s/次、WITHIN 1 事件订阅长期占用 WmiPrvSE）。改为 USB Hub 设备事件（RegisterDeviceNotification）+ 三态状态机（Active/Probing/Idle），静默期零轮询。实测 20s 空闲 CPU ≈ 109ms。
+
 > 0.3.2：串口存在检测改为 usbipd list（bind 后设备不再出现在 Windows PnP，之前的判断必然误报“消失”）；修复 PowerShell 辅助命令换行错误；恢复时依次尝试链上所有 Hub。`n> 0.3.1：修复串口消失时无法恢复（缓存父 Hub 链）、冷却结束后不再重试、WMI 查询失败被误判为掉线。
 
 Windows 托盘小工具，替代 `Zed-DSH.bat` 中与串口相关的部分：
